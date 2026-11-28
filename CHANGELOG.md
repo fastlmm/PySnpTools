@@ -72,7 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Other
 
-* Require bed-reader 1.3 (during the beta, 1.3.0b3 or later) and threadpoolctl.
+* Require bed-reader 1.3 and threadpoolctl.
 * `sub_matrix` validates plain-integer list, tuple, and range indices without a
   per-element Python loop.
 * Wheels and source distributions exclude generated `.pytest_cache` and `__pycache__`

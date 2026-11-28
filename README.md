@@ -39,7 +39,7 @@ and CuPy because their required wheels are not currently available together.
 
 Install the `cupy` extra to use an NVIDIA GPU.
 
-    pip install "pysnptools[cupy]==1.1.0b2"
+    pip install "pysnptools[cupy]"
 
 GPU support requires NVIDIA CUDA on x86-64 Windows or Linux, including WSL2.
 Python 3.15 is currently CPU-only. See the GPU guide for driver and CUDA setup.
