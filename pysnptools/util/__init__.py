@@ -451,7 +451,19 @@ def _sub_matrix_cupy(cp, val, row_index_list, col_index_list, effective_order, d
 def _checked_index(index_list, count, name):
     # Preserve sequence elements until validated: NumPy promotion can hide a Boolean
     # mixed with integers, or turn mixed signed/unsigned integers into floats.
-    index = np.asarray(index_list, dtype=None if isinstance(index_list, np.ndarray) else object)
+    # Common cases skip the per-element Python loop below: a range, or a list or
+    # tuple of plain ints (type(True) is bool, not int, so Booleans never qualify).
+    if isinstance(index_list, range):
+        return _checked_range_index(index_list, count, name)
+    elif isinstance(index_list, (list, tuple)) and set(map(type, index_list)) <= {int}:
+        try:
+            index = np.asarray(index_list)
+        except OverflowError:  # integers too large for any NumPy integer type
+            index = np.asarray(index_list, dtype=object)
+        if index.size and index.dtype.kind not in "iu":  # for example, object for huge ints
+            index = np.asarray(index_list, dtype=object)
+    else:
+        index = np.asarray(index_list, dtype=None if isinstance(index_list, np.ndarray) else object)
     message = f"{name} indices must be a one-dimensional sequence of integers, excluding Booleans"
     if index.ndim != 1:
         raise IndexError(message)
@@ -478,6 +490,34 @@ def _checked_index(index_list, count, name):
             )
         )
     return index.astype(np.uintp, copy=False)
+
+
+def _checked_range_index(index_range, count, name):
+    # Validate with exact Python integers, never np.arange(start, stop, step): it sizes
+    # its result in floating point, so bounds or a step beyond 2**53 can drop an element,
+    # including the only out-of-range one. Avoid len(), which raises OverflowError past
+    # sys.maxsize elements; truth tests, indexing, and integer arithmetic stay exact.
+    if not index_range:
+        return np.empty(0, dtype=np.uintp)
+    first, last, step = index_range[0], index_range[-1], index_range.step
+    if not 0 <= first < count:
+        bad = first
+    elif step > 0 and last >= count:
+        bad = first + -((first - count) // step) * step  # first element >= count
+    elif step < 0 and last < 0:
+        bad = first + (first // -step + 1) * step  # first element < 0
+    else:
+        bad = None
+    if bad is not None:
+        # Report the first bad element in iteration order, as the sequence path does.
+        raise IndexError("{0} index {1} is out of range for {2} {0}s".format(name, bad, count))
+    # A range is monotonic, so every element is now in [0, count). A singleton's step
+    # (and stop) can still be enormous, so it never reaches NumPy. Otherwise there are
+    # at most count elements and abs(step) < count, so intp arithmetic cannot overflow.
+    if first == last:
+        return np.array([first], dtype=np.uintp)
+    length = (last - first) // step + 1
+    return (np.arange(length, dtype=np.intp) * step + first).astype(np.uintp, copy=False)
 
 
 def create_directory_if_necessary(name, isfile=True, robust=False):

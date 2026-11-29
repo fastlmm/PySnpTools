@@ -2,6 +2,7 @@ import numpy as np
 import logging
 import warnings
 from pysnptools.standardizer import Standardizer
+import pysnptools.util as pstutil
 
 
 class UnitTrained(Standardizer):
@@ -12,7 +13,10 @@ class UnitTrained(Standardizer):
     selecting or reordering with repeated training IDs raises ValueError.
     Training moments are reused without refitting. Infinite stored deviation
     marks a training constant and zeros later values, including varying ones;
-    every other deviation must be finite and positive.
+    every other deviation must be finite and positive, also in the SNP dtype
+    (float32 can underflow a tiny one or overflow a large one). Invalid
+    deviations raise ValueError before values change. Stats may be NumPy or,
+    for CuPy SNP values, CuPy.
     See :class:`.Standardizer` and :doc:`/gpu` for complete examples.
 
     **Constructor:**
@@ -90,9 +94,13 @@ class UnitTrained(Standardizer):
                             "UnitTrained cannot select or reorder SNPs by ID because training "
                             f"SNP IDs repeat (for example, {repeated[0]!r}); use the training order")
                     self.sid_to_index = sid_to_index
-                stats = np.array(
-                    [self.stats[self.sid_to_index[sid]] for sid in snps.sid]
-                )
+                index = [self.sid_to_index[sid] for sid in snps.sid]
+                if hasattr(self.stats, "shape"):
+                    # Index in the stats' own module, so CuPy stats stay on the GPU.
+                    stats_xp = pstutil.get_array_module(self.stats)
+                    stats = self.stats[stats_xp.asarray(index, dtype=np.intp)]
+                else:  # for example, a nested list
+                    stats = np.array([self.stats[i] for i in index])
         else:
             warnings.warn(
                 "standardizing an nparray instead of a SnpData is deprecated",
@@ -101,13 +109,8 @@ class UnitTrained(Standardizer):
             val = snps
             stats = self.stats
 
-        deviations = np.asarray(stats)[:, 1]
-        valid_deviations = (deviations > 0) | np.isposinf(deviations)
-        if not np.all(valid_deviations):
-            raise ValueError(
-                "UnitTrained deviations must be positive or positive infinity"
-            )
-
+        # _standardize_unit_and_beta validates the deviations after converting stats to
+        # the SNP device and dtype, before changing values.
         self._standardize_unit_and_beta(
             val,
             is_beta=False,

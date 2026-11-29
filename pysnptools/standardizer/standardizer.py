@@ -22,6 +22,36 @@ def _is_constant(snps, axis=0):
     return xp.nanmin(snps, axis=axis) == xp.nanmax(snps, axis=axis)
 
 
+def _check_unit_deviations(source_stats, stats):
+    # UnitTrained divides by each deviation. Positive infinity marks a training constant;
+    # every other deviation must be finite and positive, both as supplied and in the SNP
+    # dtype applied (stats), where float32 can turn a tiny deviation into zero or a large
+    # one into the constant marker. Only scalar reductions run, so CuPy stats stay on the
+    # GPU; source_stats has stats' shape, which the caller has already checked.
+    message = "UnitTrained deviations must be positive or positive infinity"
+    if not hasattr(source_stats, "shape"):  # for example, a nested list
+        source_stats = np.asarray(source_stats)
+    source_xp = pstutil.get_array_module(source_stats)
+    source_deviation = source_stats[:, 1]
+    if not bool(source_xp.all((source_deviation > 0) | source_xp.isposinf(source_deviation))):
+        raise ValueError(message)
+    xp = pstutil.get_array_module(stats)
+    deviation = stats[:, 1]
+    if not bool(xp.all(deviation > 0)):
+        raise ValueError(f"{message}; a positive deviation underflows to zero as {stats.dtype}")
+    # Conversion never makes an infinity finite, so more infinities mean a finite one overflowed.
+    if int(xp.isposinf(deviation).sum()) != int(source_xp.isposinf(source_deviation).sum()):
+        raise ValueError(f"{message}; a finite deviation overflows to infinity as {stats.dtype}")
+    # The native and CuPy paths multiply by 1 / deviation. If that reciprocal overflows
+    # (below about 2.9e-39 in float32 or 5.6e-309 in float64), a value equal to the mean
+    # becomes 0 * inf = NaN, so reject such deviations on every path.
+    finite_deviation = deviation[~xp.isposinf(deviation)]
+    with np.errstate(over="ignore"):
+        reciprocal = 1 / finite_deviation
+    if not bool(xp.all(xp.isfinite(reciprocal))):
+        raise ValueError(f"{message}; a positive deviation's reciprocal overflows as {stats.dtype}")
+
+
 class Standardizer(object):
     """
     A Standardizer is a class such as :class:`.Unit` and :class:`.Beta` to be used by the :meth:`.SnpData.standardize` and :meth:`.SnpReader.read_kernel` method to standardize SNP data.
@@ -147,18 +177,24 @@ class Standardizer(object):
         if xp is not np:
             from pysnptools.util._gpu_warnings import warn_gpu_float64
             warn_gpu_float64(snps.dtype, xp)
-            return Standardizer._standardize_cupy(
-                snps, is_beta, a, b, apply_in_place, use_stats, stats, xp)
+            # Raise before converting stats to the SNP dtype.
+            if snps.dtype not in (np.float32, np.float64):
+                raise ValueError("Standardizing requires float32 or float64")
 
-        # Make sure stats is the same type as snps. Because we might be creating a new array, we return it
+        # Make sure stats is the same type as snps. Because we might be creating a new array, we return it.
+        # Convert and check supplied stats here, before dispatch, so the native, Python, and
+        # CuPy paths all validate the values they will apply, on the SNP device and dtype.
+        source_stats = stats
         if stats is None:
-            stats = xp.empty(
-                [snps.shape[1], 2],
-                dtype=snps.dtype,
-                order="F" if snps.flags["F_CONTIGUOUS"] else "C",
-            )
+            if xp is np:  # CuPy training allocates its own statistics.
+                stats = xp.empty(
+                    [snps.shape[1], 2],
+                    dtype=snps.dtype,
+                    order="F" if snps.flags["F_CONTIGUOUS"] else "C",
+                )
         elif not (
-            stats.dtype == snps.dtype  # stats must have the same dtype as snps
+            isinstance(stats, xp.ndarray)  # NumPy stats for CuPy SNPs are copied to the device
+            and stats.dtype == snps.dtype  # stats must have the same dtype as snps
             and (stats.flags["OWNDATA"])  # stats must own its data
             and (
                 (snps.flags["C_CONTIGUOUS"] and stats.flags["C_CONTIGUOUS"])
@@ -170,9 +206,18 @@ class Standardizer(object):
                 dtype=snps.dtype,
                 order="F" if snps.flags["F_CONTIGUOUS"] else "C",
             )
-        # Raise explicitly, not with assert, so the check survives python -O.
-        if stats.shape != (snps.shape[1], 2):
-            raise AssertionError("stats must have size [sid_count,2]")
+        # Raise explicitly, not with assert, so the check survives python -O. Keep each
+        # path's established type: AssertionError for NumPy (formerly an assert) and
+        # ValueError for CuPy.
+        if stats is not None and stats.shape != (snps.shape[1], 2):
+            raise (AssertionError if xp is np else ValueError)("stats must have size [sid_count,2]")
+        # Non-float NumPy values keep failing later, in the float check of the Python path.
+        if use_stats and not is_beta and snps.dtype in (np.float32, np.float64):
+            _check_unit_deviations(source_stats, stats)
+
+        if xp is not np:
+            return Standardizer._standardize_cupy(
+                snps, is_beta, a, b, apply_in_place, use_stats, stats, xp)
 
         if not force_python_only and xp is np:
             num_threads = get_num_threads(num_threads)
