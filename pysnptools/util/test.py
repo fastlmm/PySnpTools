@@ -135,6 +135,34 @@ class TestUtilTools(unittest.TestCase):
     def _check_sub_matrix_indices(self, xp):
         import pysnptools.util as pstutil
 
+        # Out-of-range ranges for 3 rows or columns, with the first bad element in
+        # iteration order, which the error message reports, as it does for a list.
+        out_of_range_ranges = {
+            # np.arange sizes its result in floating point, so for these it dropped the
+            # second (only bad) element and the ranges were accepted.
+            range(0, 4375798441074651353, 4375798441074651352): 4375798441074651352,
+            range(2, -1389184692807785851, -1389184692807785852): -1389184692807785850,
+            # Ordinary ranges, ascending and descending.
+            range(1, 10, 2): 3, range(-5, 2): -5, range(3, 0, -1): 3, range(2, -10, -2): -2,
+            # Singleton ranges with an enormous bad element.
+            range(2**100, 2**100 + 1): 2**100, range(-2**100, 2, 2**101): -2**100,
+        }
+        # More elements than sys.maxsize, where len() raises OverflowError.
+        huge_ranges = {range(0, 2**64): 3, range(2, -2**64, -1): -1,
+                       range(-2**64, 1): -2**64, range(2**64, 0, -1): 2**64}
+        for index_range in huge_ranges:
+            with self.assertRaises(OverflowError):
+                len(index_range)
+        out_of_range_ranges.update(huge_ranges)
+        matrix = xp.zeros((3, 3))
+        for index_range, bad in out_of_range_ranges.items():
+            for axis in ["row", "column"]:
+                with self.subTest(index_range=repr(index_range), axis=axis):
+                    rows, columns = (index_range, [0]) if axis == "row" else ([0], index_range)
+                    with self.assertRaisesRegex(
+                            IndexError, rf"^{axis} index {bad} is out of range for 3 {axis}s$"):
+                        pstutil.sub_matrix(matrix, rows, columns)
+
         invalid_indices = [
             [0.9], [-0.9], [1.0], [0, 0.9],
             [np.nan], [np.inf], [-np.inf], [1 + 0j], ["1"],
@@ -145,13 +173,21 @@ class TestUtilTools(unittest.TestCase):
             0, [[0]], np.empty((0, 1), dtype=np.int64),
             # The vectorized list/tuple/range path must reject these too.
             range(-1, 2), range(4), (0, True), [0, 2**63],
-        ]
+        ] + list(out_of_range_ranges)
         valid_indices = [
             [2, 0, 2], (2, 0, 2), range(2, -1, -1),
             np.array([2, 0, 2], dtype=np.int32),
             np.array([2, 0, 2], dtype=np.uint64),
             np.array([2, 0, 2], dtype=object),
             [np.int64(2), np.uint64(0)], [], range(0),
+            # Ordinary ranges, ascending and descending.
+            range(3), range(0, 3, 2), range(1, 3), range(2, -1, -2), range(1, -1, -1),
+            # Empty and singleton ranges with enormous bounds or steps, where only
+            # the elements, never start, stop, or step, need to fit an index.
+            range(2**100, 0), range(0, 2**100, -1), range(-2**100, -2**100 + 5, -1),
+            range(2**100, 2**100), range(0, 0, 2**100),
+            range(2, 2**100, 2**100), range(1, -2**100 + 1, -2**100),
+            range(0, 4375798441074651352, 4375798441074651352),
         ]
         for shape in [(3, 3), (3, 3, 2)]:
             for order in ["C", "F"]:
