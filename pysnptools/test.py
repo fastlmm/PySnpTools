@@ -282,7 +282,11 @@ class TestBetaPython(unittest.TestCase):
                  for deviation in (0.0, -0.0, -1.0, np.nan, -np.inf)
                  for dtype in (np.float64, np.float32)]
         cases += [(1e-50, np.float32, "underflows to zero as float32"),
-                  (1e40, np.float32, "overflows to infinity as float32")]
+                  (1e40, np.float32, "overflows to infinity as float32"),
+                  # Positive, but 1 / deviation overflows: the native path multiplied by
+                  # that reciprocal and turned the value equal to the mean into NaN.
+                  (1e-40, np.float32, "reciprocal overflows as float32"),
+                  (1e-310, np.float64, "reciprocal overflows as float64")]
         for deviation, dtype, pattern in cases:
             for force_python_only in (False, True):
                 with self.subTest(deviation=deviation, dtype=dtype, force_python_only=force_python_only):

@@ -2,6 +2,7 @@ import numpy as np
 import logging
 import warnings
 from pysnptools.standardizer import Standardizer
+import pysnptools.util as pstutil
 
 
 class UnitTrained(Standardizer):
@@ -93,9 +94,13 @@ class UnitTrained(Standardizer):
                             "UnitTrained cannot select or reorder SNPs by ID because training "
                             f"SNP IDs repeat (for example, {repeated[0]!r}); use the training order")
                     self.sid_to_index = sid_to_index
-                stats = np.array(
-                    [self.stats[self.sid_to_index[sid]] for sid in snps.sid]
-                )
+                index = [self.sid_to_index[sid] for sid in snps.sid]
+                if hasattr(self.stats, "shape"):
+                    # Index in the stats' own module, so CuPy stats stay on the GPU.
+                    stats_xp = pstutil.get_array_module(self.stats)
+                    stats = self.stats[stats_xp.asarray(index, dtype=np.intp)]
+                else:  # for example, a nested list
+                    stats = np.array([self.stats[i] for i in index])
         else:
             warnings.warn(
                 "standardizing an nparray instead of a SnpData is deprecated",

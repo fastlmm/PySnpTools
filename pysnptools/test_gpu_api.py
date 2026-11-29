@@ -96,7 +96,12 @@ def test_unit_trained_deviations(cupy, stats_module, order):
     cases = [(deviation, dtype, message) for deviation in (0.0, -1.0, np.nan, -np.inf)
              for dtype in (np.float32, np.float64)]
     cases += [(1e-50, np.float32, "underflows to zero as float32"),
-              (1e40, np.float32, "overflows to infinity as float32")]
+              (1e40, np.float32, "overflows to infinity as float32"),
+              # Positive, but 1 / deviation overflows: the CuPy kernel multiplied by that
+              # reciprocal and turned the value equal to the mean into NaN. The GPU may
+              # flush the float32 subnormal to zero, so either message is correct there.
+              (1e-40, np.float32, "underflows to zero as float32|reciprocal overflows as float32"),
+              (1e-310, np.float64, "reciprocal overflows as float64")]
     for deviation, dtype, pattern in cases:
         data = target(dtype)
         with pytest.raises(ValueError, match=pattern):
@@ -136,10 +141,13 @@ def test_unit_trained_deviations(cupy, stats_module, order):
         assert all(size <= 1 for size in transferred), transferred
         assert isinstance(data.val, cupy.ndarray) and data.val.dtype == dtype
         cupy.testing.assert_allclose(data.val, expected, rtol=rtol, atol=0)
-        if stats_module == "numpy":  # Reordering by ID builds NumPy stats from rows.
-            reordered = target(dtype, values[:, ::-1], sid[::-1])
-            reordered.standardize(trained(deviation))
-            cupy.testing.assert_allclose(reordered.val, expected[:, ::-1], rtol=rtol, atol=0)
+        # Reordering by ID selects stats in their own module, NumPy or CuPy.
+        reordered = target(dtype, values[:, ::-1], sid[::-1])
+        reordered.standardize(trained(deviation))
+        cupy.testing.assert_allclose(reordered.val, expected[:, ::-1], rtol=rtol, atol=0)
+        subset = target(dtype, values[:, [2, 0]], sid[[2, 0]])
+        subset.standardize(trained(deviation))
+        cupy.testing.assert_allclose(subset.val, expected[:, [2, 0]], rtol=rtol, atol=0)
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])

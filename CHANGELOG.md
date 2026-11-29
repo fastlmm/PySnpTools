@@ -66,7 +66,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   allele-count means outside [0, 2], matching the native path.
 * `UnitTrained` rejects reordering by a repeated training SNP ID, and rejects zero or
   otherwise invalid manually supplied deviations before changing values, including
-  finite deviations that become zero or infinite in float32. Fitting a
+  finite deviations that become zero or infinite in float32 and tiny deviations whose
+  reciprocal overflows (which turned values equal to the mean into NaN). CuPy
+  training statistics can select and reorder SNPs by ID. Fitting a
   wholly missing SNP raises on every path.
 * Every writer accepts CuPy-backed data and copies it to NumPy. Containers keep their
   backend across pickling.

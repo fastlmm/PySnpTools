@@ -42,6 +42,14 @@ def _check_unit_deviations(source_stats, stats):
     # Conversion never makes an infinity finite, so more infinities mean a finite one overflowed.
     if int(xp.isposinf(deviation).sum()) != int(source_xp.isposinf(source_deviation).sum()):
         raise ValueError(f"{message}; a finite deviation overflows to infinity as {stats.dtype}")
+    # The native and CuPy paths multiply by 1 / deviation. If that reciprocal overflows
+    # (below about 2.9e-39 in float32 or 5.6e-309 in float64), a value equal to the mean
+    # becomes 0 * inf = NaN, so reject such deviations on every path.
+    finite_deviation = deviation[~xp.isposinf(deviation)]
+    with np.errstate(over="ignore"):
+        reciprocal = 1 / finite_deviation
+    if not bool(xp.all(xp.isfinite(reciprocal))):
+        raise ValueError(f"{message}; a positive deviation's reciprocal overflows as {stats.dtype}")
 
 
 class Standardizer(object):
