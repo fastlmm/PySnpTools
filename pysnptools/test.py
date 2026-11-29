@@ -269,26 +269,64 @@ class TestBetaPython(unittest.TestCase):
                     target.standardize(trained)
 
     def test_unit_trained_rejects_invalid_deviation(self):
+        # Native and Python-only paths validate deviations in the SNP dtype, after the
+        # stats-shape check, and before changing values. The CuPy counterpart is in
+        # test_gpu_api.py.
         from pysnptools.snpreader import SnpData
         from pysnptools.standardizer import UnitTrained
 
-        values = np.array([[0.0], [2.0]])
-        for deviation in (0.0, -1.0, np.nan, -np.inf):
-            with self.subTest(deviation=deviation):
-                trained = UnitTrained(
-                    sid=np.array(["s"]),
-                    stats=np.array([[1.0, deviation]]),
-                )
-                target = SnpData(
-                    iid=[["f", "0"], ["f", "1"]],
-                    sid=["s"],
-                    val=values.copy(),
-                )
-                with self.assertRaisesRegex(
-                    ValueError, "deviations must be positive or positive infinity"
-                ):
-                    target.standardize(trained)
-                np.testing.assert_array_equal(target.val, values)
+        values = np.array([[0.0, 1.0, 0.0], [2.0, np.nan, 1.0], [1.0, 2.0, 2.0]])
+        sid = np.array(["s0", "s1", "s2"])
+        message = "deviations must be positive or positive infinity"
+        cases = [(deviation, dtype, message)
+                 for deviation in (0.0, -0.0, -1.0, np.nan, -np.inf)
+                 for dtype in (np.float64, np.float32)]
+        cases += [(1e-50, np.float32, "underflows to zero as float32"),
+                  (1e40, np.float32, "overflows to infinity as float32")]
+        for deviation, dtype, pattern in cases:
+            for force_python_only in (False, True):
+                with self.subTest(deviation=deviation, dtype=dtype, force_python_only=force_python_only):
+                    trained = UnitTrained(sid, np.array([[1.0, 0.5], [1.0, deviation], [1.0, np.inf]]))
+                    target = SnpData(iid=[["f", str(i)] for i in range(3)], sid=sid,
+                                     val=values.astype(dtype), xp=np)
+                    with self.assertRaisesRegex(ValueError, pattern):
+                        target.standardize(trained, force_python_only=force_python_only)
+                    np.testing.assert_array_equal(target.val, values.astype(dtype))
+
+        # Malformed stats keep the shape AssertionError rather than an IndexError.
+        for stats in (np.ones(3), np.ones((3, 1)), np.ones((2, 2)), np.ones((3, 3))):
+            for force_python_only in (False, True):
+                with self.subTest(shape=stats.shape, force_python_only=force_python_only):
+                    target = SnpData(iid=[["f", str(i)] for i in range(3)], sid=sid, val=values.copy(), xp=np)
+                    with self.assertRaisesRegex(AssertionError, "stats must have size"):
+                        target.standardize(UnitTrained(sid, stats), force_python_only=force_python_only)
+                    np.testing.assert_array_equal(target.val, values)
+
+        # Non-float values (reachable through the deprecated raw-array path, since SnpData
+        # stores floats) keep their float AssertionError rather than a deviation error.
+        for force_python_only in (False, True):
+            with self.subTest(dtype=np.int8, force_python_only=force_python_only):
+                trained = UnitTrained(sid, np.array([[1.0, 0.5], [1.0, 0.5], [1.0, np.inf]]))
+                with self.assertWarns(DeprecationWarning), self.assertRaisesRegex(AssertionError, "must be a float"):
+                    trained.standardize(np.zeros((3, 3), dtype=np.int8), force_python_only=force_python_only)
+
+        # Valid stats, including the infinite constant marker and extreme deviations
+        # float64 represents, standardize as before. Reordering selects stats by ID.
+        for dtype, deviation, rtol in ((np.float64, 1e-50, 1e-15), (np.float64, 1e40, 1e-15),
+                                       (np.float32, 0.25, 1e-6)):
+            stats = np.array([[1.0, 0.5], [1.0, deviation], [1.0, np.inf]])
+            expected = (values - stats[:, 0]) / stats[:, 1]
+            expected[np.isnan(values)] = 0
+            for force_python_only in (False, True):
+                with self.subTest(valid=deviation, dtype=dtype, force_python_only=force_python_only):
+                    target = SnpData(iid=[["f", str(i)] for i in range(3)], sid=sid,
+                                     val=values.astype(dtype), xp=np)
+                    target.standardize(UnitTrained(sid, stats), force_python_only=force_python_only)
+                    self.assertEqual(target.val.dtype, dtype)
+                    np.testing.assert_allclose(target.val, expected, rtol=rtol, atol=0)
+                    reordered = SnpData(iid=target.iid, sid=sid[::-1], val=values[:, ::-1].astype(dtype), xp=np)
+                    reordered.standardize(UnitTrained(sid, stats), force_python_only=force_python_only)
+                    np.testing.assert_allclose(reordered.val, expected[:, ::-1], rtol=rtol, atol=0)
 
     def test_snpdata_standardize_block_size_warns(self):
         # Like the standardizers themselves, the SnpData wrapper warns for the

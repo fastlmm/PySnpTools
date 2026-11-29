@@ -12,7 +12,10 @@ class UnitTrained(Standardizer):
     selecting or reordering with repeated training IDs raises ValueError.
     Training moments are reused without refitting. Infinite stored deviation
     marks a training constant and zeros later values, including varying ones;
-    every other deviation must be finite and positive.
+    every other deviation must be finite and positive, also in the SNP dtype
+    (float32 can underflow a tiny one or overflow a large one). Invalid
+    deviations raise ValueError before values change. Stats may be NumPy or,
+    for CuPy SNP values, CuPy.
     See :class:`.Standardizer` and :doc:`/gpu` for complete examples.
 
     **Constructor:**
@@ -101,13 +104,8 @@ class UnitTrained(Standardizer):
             val = snps
             stats = self.stats
 
-        deviations = np.asarray(stats)[:, 1]
-        valid_deviations = (deviations > 0) | np.isposinf(deviations)
-        if not np.all(valid_deviations):
-            raise ValueError(
-                "UnitTrained deviations must be positive or positive infinity"
-            )
-
+        # _standardize_unit_and_beta validates the deviations after converting stats to
+        # the SNP device and dtype, before changing values.
         self._standardize_unit_and_beta(
             val,
             is_beta=False,

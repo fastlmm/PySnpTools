@@ -73,6 +73,75 @@ def test_blocked_diag_k_to_n(cupy, dtype):
                                rtol=tolerance, atol=0)
 
 
+@pytest.mark.parametrize("stats_module", ["numpy", "cupy"])
+@pytest.mark.parametrize("order", ["C", "F"])
+def test_unit_trained_deviations(cupy, stats_module, order):
+    # CuPy SNP values accept NumPy or CuPy UnitTrained stats, check their shape, and
+    # validate deviations in the SNP dtype before changing values. The CPU counterpart
+    # is TestBetaPython.test_unit_trained_rejects_invalid_deviation.
+    from pysnptools.standardizer import UnitTrained
+
+    stats_xp = cupy if stats_module == "cupy" else np
+    values = np.array([[0.0, 1.0, 0.0], [2.0, np.nan, 1.0], [1.0, 2.0, 2.0]])
+    sid = np.array(["s0", "s1", "s2"])
+
+    def target(dtype, val=values, target_sid=sid):
+        return SnpData(iid=[["f", str(i)] for i in range(3)], sid=target_sid,
+                       val=cupy.array(val, dtype=dtype, order=order), xp=cupy)
+
+    def trained(deviation):
+        return UnitTrained(sid, stats_xp.asarray([[1.0, 0.5], [1.0, deviation], [1.0, np.inf]]))
+
+    message = "deviations must be positive or positive infinity"
+    cases = [(deviation, dtype, message) for deviation in (0.0, -1.0, np.nan, -np.inf)
+             for dtype in (np.float32, np.float64)]
+    cases += [(1e-50, np.float32, "underflows to zero as float32"),
+              (1e40, np.float32, "overflows to infinity as float32")]
+    for deviation, dtype, pattern in cases:
+        data = target(dtype)
+        with pytest.raises(ValueError, match=pattern):
+            data.standardize(trained(deviation))
+        np.testing.assert_array_equal(cupy.asnumpy(data.val), values.astype(dtype))
+
+    # Malformed stats keep CuPy's ValueError (NumPy SNP values raise AssertionError).
+    for shape in ((3,), (3, 1), (2, 2), (3, 3)):
+        data = target(np.float32)
+        with pytest.raises(ValueError, match="stats must have size"):
+            data.standardize(UnitTrained(sid, stats_xp.ones(shape)))
+        np.testing.assert_array_equal(cupy.asnumpy(data.val), values.astype(np.float32))
+
+    # Non-float values (reachable through the deprecated raw-array path, since SnpData
+    # stores floats) fail on their dtype before stats are converted to it.
+    with pytest.warns(DeprecationWarning), pytest.raises(ValueError, match="requires float32 or float64"):
+        trained(0.5).standardize(cupy.zeros((3, 3), dtype=np.int8))
+
+    for dtype, deviation, rtol in ((np.float64, 1e-50, 1e-15), (np.float64, 1e40, 1e-15),
+                                   (np.float32, 0.25, 1e-6)):
+        stats = np.array([[1.0, 0.5], [1.0, deviation], [1.0, np.inf]])
+        expected = (values - stats[:, 0]) / stats[:, 1]
+        expected[np.isnan(values)] = 0
+        data = target(dtype)
+        # Validation reduces to scalars: no stats-sized array leaves the GPU. Call the
+        # standardizer directly, because SnpData.standardize records repr(standardizer),
+        # which formats (and so transfers) CuPy stats.
+        transferred = []
+        original_get = cupy.ndarray.get
+
+        def recording_get(self, *args, **kwargs):
+            transferred.append(self.size)
+            return original_get(self, *args, **kwargs)
+
+        with patch.object(cupy.ndarray, "get", recording_get):
+            trained(deviation).standardize(data)
+        assert all(size <= 1 for size in transferred), transferred
+        assert isinstance(data.val, cupy.ndarray) and data.val.dtype == dtype
+        cupy.testing.assert_allclose(data.val, expected, rtol=rtol, atol=0)
+        if stats_module == "numpy":  # Reordering by ID builds NumPy stats from rows.
+            reordered = target(dtype, values[:, ::-1], sid[::-1])
+            reordered.standardize(trained(deviation))
+            cupy.testing.assert_allclose(reordered.val, expected[:, ::-1], rtol=rtol, atol=0)
+
+
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 @pytest.mark.parametrize("order", ["C", "F"])
 @pytest.mark.parametrize("standardizer", [Beta(1, 25), Beta(0.5, 0.5)])
