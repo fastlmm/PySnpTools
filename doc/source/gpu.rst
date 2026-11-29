@@ -145,6 +145,4 @@ Readers
     Every file reader decodes on the CPU (bed-reader for BED), then copies the
     requested subset to CuPy, so a custom reader needs only its ordinary CPU
     ``_read`` method. ``force_python_only`` and ``num_threads`` apply to that CPU
-    decoding. BED also reads ``int8`` with ``_require_float32_64=False``
-    (missing is -127), which must be converted to floating point before
-    standardization.
+    decoding.

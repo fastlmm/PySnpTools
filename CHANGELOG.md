@@ -13,7 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (bed-reader is CPU-only), copies the data to the GPU, and standardization and kernel
   construction run there. Install the `cupy` extra (`pip install "pysnptools[cupy]"`).
   FaST-LMM's single-kernel `single_snp` uses this to run over 10 times as fast on a GPU
-  with float32 as on the CPU with float64. See the GPU guide.
+  with float32 as on the CPU with float64. Python 3.15 is CPU-only for now: CuPy has
+  no Python 3.15 wheel yet, so the `cupy` extra fails to install there. See the GPU
+  guide.
 * **Backend and precision defaults.** The `ARRAY_MODULE` and `ARRAY_DTYPE` environment
   variables set the defaults for reads, kernels, `sub_matrix`, and new containers; an
   explicit `xp` or `dtype` wins. `DistData`, `PstData`, `DistReader.read`, and
