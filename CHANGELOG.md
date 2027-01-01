@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2027-01-01
+
+### Fixes
+
+* Make first-time lazy metadata initialization in `_PstSubset._run_once()`
+  (`_SnpSubset`, `_DistSubset`, `_KernelSubset`) thread-safe and exception-safe.
+  Previously, concurrent first access to a shared subset from multiple threads could
+  observe a partially initialized object and raise `AttributeError` (such as
+  `'_SnpSubset' object has no attribute '_col_property'`), and a failed initialization
+  could leave `_ran_once` set. This change synchronizes only `_PstSubset._run_once()`
+  metadata initialization (preserving pickling and POSIX `fork` safety) and does not
+  make general reader operations or other lazy readers thread-safe.
+
+### Maintenance
+
+* Refresh locked development, documentation, notebook, and optional GPU dependencies
+  (removing `bleach` via `nbconvert` 7.18.0 and updating `docutils` to 0.23.2 on
+  Python 3.13+ via `sphinx-rtd-theme` 3.1.1) while preserving all declared runtime
+  minimum dependency bounds, including `bed-reader[samples]>=1.3.0`.
+* Update `uv_build` to `0.14.0`, GitHub Actions (`astral-sh/setup-uv` 10.4.2,
+  `actions/upload-pages-artifact` 5.0.1), and add a 7-day Dependabot cooldown for
+  routine monthly updates while keeping security alerts immediate.
+
 ## [1.1.0] - 2026-11-28 (changes since 1.0.1)
 
 ### Highlights

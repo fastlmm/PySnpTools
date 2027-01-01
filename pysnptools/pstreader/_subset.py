@@ -1,5 +1,21 @@
+import os
+import threading
+
 import numpy as np
 from pysnptools.pstreader import PstReader
+
+# Serializes first-time lazy metadata initialization in _PstSubset._run_once()
+# only; does not make general reader operations thread-safe.
+_SUBSET_INIT_LOCK = threading.RLock()
+
+
+def _reset_subset_init_lock_after_fork():
+    global _SUBSET_INIT_LOCK
+    _SUBSET_INIT_LOCK = threading.RLock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_subset_init_lock_after_fork)
 
 
 class _PstSubset(PstReader):
@@ -117,18 +133,24 @@ class _PstSubset(PstReader):
     def _run_once(self):
         if self._ran_once:
             return
-
-        self._ran_once = True
-        self._row = self._internal.row[
-            self._row_indexer
-        ]  # !!! would be nice if these four calls were replaced by calls to, e.g. "def _col_index(self,col_indexer)", etc that could be overridden (by for example Pairs)
-        self._col = self._internal.col[self._col_indexer]
-        if self._row.dtype == self._col.dtype and np.array_equal(
-            self._row, self._col
-        ):  # When an object is square, keep the row and col the same object.
-            self._col = self._row
-        self._row_property = self._internal.row_property[self._row_indexer]
-        self._col_property = self._internal.col_property[self._col_indexer]
+        with _SUBSET_INIT_LOCK:
+            if self._ran_once:
+                return
+            row = self._internal.row[
+                self._row_indexer
+            ]  # !!! would be nice if these four calls were replaced by calls to, e.g. "def _col_index(self,col_indexer)", etc that could be overridden (by for example Pairs)
+            col = self._internal.col[self._col_indexer]
+            if row.dtype == col.dtype and np.array_equal(
+                row, col
+            ):  # When an object is square, keep the row and col the same object.
+                col = row
+            row_property = self._internal.row_property[self._row_indexer]
+            col_property = self._internal.col_property[self._col_indexer]
+            self._row = row
+            self._col = col
+            self._row_property = row_property
+            self._col_property = col_property
+            self._ran_once = True
 
     _slice_format = {
         (False, False, False): ":",

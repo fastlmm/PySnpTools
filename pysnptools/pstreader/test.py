@@ -570,10 +570,14 @@ def getTestSuite():
     """
     set up composite test suite
     """
+    from pysnptools.pstreader.test_subset_thread_safety import TestSubsetThreadSafety
 
     test_suite = unittest.TestSuite([])
     test_suite.addTests(unittest.TestLoader().loadTestsFromTestCase(TestPstDocStrings))
     test_suite.addTests(unittest.TestLoader().loadTestsFromTestCase(TestPstReader))
+    test_suite.addTests(
+        unittest.TestLoader().loadTestsFromTestCase(TestSubsetThreadSafety)
+    )
     return test_suite
 
 
